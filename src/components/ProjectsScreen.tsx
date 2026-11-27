@@ -26,9 +26,13 @@ export const ProjectsScreen: React.FC<ProjectsScreenProps> = ({
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [shareItem, setShareItem] = useState<ShareContent | null>(null);
 
-  const isAdmin = user?.role === 'admin';
-  const isManagement = user?.role === 'management';
-  const isVolunteer = user?.role === 'volunteer';
+  const isAdmin = user?.role === 'admin' || user?.role === 'super_admin';
+  const isManagement =
+    user?.role === 'management' ||
+    user?.role === 'program_manager' ||
+    user?.role === 'content_manager';
+  const isVolunteer =
+    user?.role === 'volunteer' && user?.volunteerApplicationStatus !== 'pending_review';
   const categories = ['All', 'Education', 'Water', 'Healthcare', 'Hunger'];
 
   const filteredProjects = projects.filter((project) => {
@@ -40,7 +44,7 @@ export const ProjectsScreen: React.FC<ProjectsScreenProps> = ({
   });
 
   return (
-    <div className="pb-8 p-3.5 sm:p-4 space-y-4 animate-fadeIn">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 pb-12 space-y-5 animate-fadeIn">
       {/* Admin Full Control Banner */}
       {isAdmin && (
         <div className="bg-gradient-to-r from-purple-950 via-purple-900 to-indigo-950 text-white rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-2 shadow-sm border border-purple-800">

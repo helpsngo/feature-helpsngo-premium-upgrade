@@ -43,7 +43,8 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   const isApproved = donation.approvalStatus === 'approved';
   const isPending = !donation.approvalStatus || donation.approvalStatus === 'pending';
   const isRejected = donation.approvalStatus === 'rejected';
-  const isAdmin = user?.role === 'admin' || user?.role === 'management';
+  const canVerifyDonations =
+    user?.role === 'admin' || user?.role === 'super_admin' || user?.role === 'finance';
 
   // Can download/print only if approved
   const canDownload = isApproved;
@@ -63,7 +64,8 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   };
 
   const isOwner = Boolean(user?.email && donation.donorEmail && user.email.toLowerCase() === donation.donorEmail.toLowerCase());
-  const isAdminOrFinance = user?.role === 'admin' || user?.role === 'management' || user?.role === 'finance';
+  const isAdminOrFinance =
+    user?.role === 'admin' || user?.role === 'super_admin' || user?.role === 'finance';
   const shouldMaskPan = !isOwner && !isAdminOrFinance;
   const rawTaxId = donation.donorTaxId || user?.taxId || 'PAN-VERIFIED';
   const donorDisplayTaxId = shouldMaskPan && rawTaxId.length === 10 ? 'XXXXX' + rawTaxId.slice(-4) : rawTaxId;
@@ -119,8 +121,8 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                 </div>
               </div>
 
-              {/* Admin One-Click Quick Approve Trigger */}
-              {isAdmin && onApproveDonation && (
+              {/* Admin / Finance One-Click Quick Approve Trigger */}
+              {canVerifyDonations && onApproveDonation && (
                 <div className="pt-2 flex items-center justify-between border-t border-amber-200/80">
                   <span className="text-[10px] font-bold uppercase tracking-wider text-amber-800">
                     🛡️ Admin Authorization

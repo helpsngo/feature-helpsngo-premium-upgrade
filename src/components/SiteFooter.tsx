@@ -295,26 +295,31 @@ export const SiteFooter: React.FC<SiteFooterProps> = ({
         </div>
 
         {/* Verified Institutional Collaborators */}
-        <div className="pt-6 border-t border-zinc-800/80">
-          <div className="text-[11px] uppercase font-bold text-zinc-500 tracking-wider mb-3">
+        <div className="pt-8 border-t border-zinc-800/80">
+          <div className="text-[11px] uppercase font-bold text-zinc-500 tracking-widest mb-4">
             Verified Statutory Registrations & Academic Collaborators
           </div>
-          <div className="flex flex-wrap items-center gap-4 text-xs text-zinc-400">
-            <span className="px-3 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-300">
-              Societies Act XXI of 1860 (Reg. HR/2021/0285458)
-            </span>
-            <span className="px-3 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-300">
-              NITI Aayog NGO-DARPAN Portal
-            </span>
-            <span className="px-3 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-300">
-              MCA Form CSR-1 Certified (CSR00018492)
-            </span>
-            <span className="px-3 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-300">
-              GNDEC Student Chapter & Volunteer Unit
-            </span>
-            <span className="px-3 py-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-300">
-              12A & 80G Certified · Income Tax Department
-            </span>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 border-y border-zinc-800/80 divide-y sm:divide-y-0 sm:divide-x divide-zinc-800/80 text-xs">
+            <div className="py-3.5 sm:px-4 first:sm:pl-0">
+              <div className="text-zinc-200 font-medium">Societies Act XXI of 1860</div>
+              <div className="font-mono text-[11px] text-zinc-500 mt-0.5 tabular-nums">Reg. HR/2021/0285458</div>
+            </div>
+            <div className="py-3.5 sm:px-4">
+              <div className="text-zinc-200 font-medium">NITI Aayog DARPAN</div>
+              <div className="font-mono text-[11px] text-zinc-500 mt-0.5">Verified NGO Registry</div>
+            </div>
+            <div className="py-3.5 sm:px-4">
+              <div className="text-zinc-200 font-medium">MCA Form CSR-1</div>
+              <div className="font-mono text-[11px] text-emerald-400/90 mt-0.5 tabular-nums">CSR00018492</div>
+            </div>
+            <div className="py-3.5 sm:px-4">
+              <div className="text-zinc-200 font-medium">GNDEC Ludhiana</div>
+              <div className="font-mono text-[11px] text-zinc-500 mt-0.5">Student Volunteer Chapter</div>
+            </div>
+            <div className="py-3.5 sm:px-4 last:sm:pr-0">
+              <div className="text-zinc-200 font-medium">Income Tax Dept.</div>
+              <div className="font-mono text-[11px] text-zinc-500 mt-0.5">12A & 80G(5)(vi) Order</div>
+            </div>
           </div>
         </div>
 

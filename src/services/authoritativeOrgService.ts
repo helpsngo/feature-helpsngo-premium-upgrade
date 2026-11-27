@@ -10,6 +10,7 @@ import {
   AUTHORITATIVE_FINANCIAL_TRANSPARENCY, 
   VERIFIED_TEAM_ROSTER 
 } from '../data/authoritativeData';
+import { authService } from './authService';
 
 const STORAGE_KEYS = {
   PROFILE: 'helps_ngo_auth_profile_v1',
@@ -35,6 +36,40 @@ class AuthoritativeOrgService {
 
     // Initial sync with backend server
     this.syncFromServer();
+  }
+
+  private getAuthHeaders(includeJson = false): Record<string, string> {
+    const headers: Record<string, string> = {};
+    if (includeJson) {
+      headers['Content-Type'] = 'application/json';
+    }
+    const token = authService.getServerAuthToken();
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+    return headers;
+  }
+
+  private async persistToServer(endpoint: string, payload: unknown): Promise<void> {
+    const res = await fetch(endpoint, {
+      method: 'PUT',
+      headers: this.getAuthHeaders(true),
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) {
+      if (res.status === 401 || res.status === 403) {
+        authService.setServerAuthToken(null);
+      }
+      const errBody = await res.json().catch(() => ({}));
+      throw new Error(
+        errBody?.error ||
+          (res.status === 401
+            ? 'Admin server verification required before saving official records.'
+            : res.status === 403
+            ? 'Only authorized Administrators can modify official records.'
+            : 'Unable to save changes to the server.')
+      );
+    }
   }
 
   private loadFromStorage<T>(key: string, fallback: T): T {
@@ -69,7 +104,9 @@ class AuthoritativeOrgService {
   // Synchronize state with backend server
   public async syncFromServer(): Promise<void> {
     try {
-      const res = await fetch('/api/ngo/authoritative-profile');
+      const res = await fetch('/api/ngo/authoritative-profile', {
+        headers: this.getAuthHeaders(false)
+      });
       if (res.ok) {
         const data = await res.json();
         if (data.profile) {
@@ -123,86 +160,64 @@ class AuthoritativeOrgService {
   // --- UPDATERS (ADMIN CONTROLLED) ---
 
   public async updateProfile(updates: Partial<AuthoritativeOrganizationProfile>): Promise<AuthoritativeOrganizationProfile> {
-    this.profile = {
+    const nextProfile: AuthoritativeOrganizationProfile = {
       ...this.profile,
       ...updates,
       lastUpdatedDate: new Date().toISOString().split('T')[0]
     };
+
+    await this.persistToServer('/api/ngo/authoritative-profile', { profile: nextProfile });
+
+    this.profile = nextProfile;
     this.saveToStorage(STORAGE_KEYS.PROFILE, this.profile);
     this.notify();
-
-    // Persist to server
-    try {
-      await fetch('/api/ngo/authoritative-profile', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ profile: this.profile })
-      });
-    } catch (e) {
-      console.warn('[AuthoritativeOrgService] Server update error:', e);
-    }
-
     return this.profile;
   }
 
   public async updateImpactData(updates: Partial<CentralImpactData>): Promise<CentralImpactData> {
-    this.impactData = {
+    const nextImpact: CentralImpactData = {
       ...this.impactData,
       ...updates,
       lastUpdatedDate: new Date().toISOString().split('T')[0]
     };
+
+    await this.persistToServer('/api/ngo/impact-metrics', { impact: nextImpact });
+
+    this.impactData = nextImpact;
     this.saveToStorage(STORAGE_KEYS.IMPACT, this.impactData);
     this.notify();
-
-    try {
-      await fetch('/api/ngo/impact-metrics', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ impact: this.impactData })
-      });
-    } catch (e) {
-      console.warn('[AuthoritativeOrgService] Server update error:', e);
-    }
-
     return this.impactData;
   }
 
   public async updateFinancialTransparency(updates: Partial<FinancialTransparencyData>): Promise<FinancialTransparencyData> {
-    this.transparencyData = {
+    const nextTransparency: FinancialTransparencyData = {
       ...this.transparencyData,
       ...updates,
       lastUpdatedDate: new Date().toISOString().split('T')[0]
     };
+
+    await this.persistToServer('/api/ngo/financial-transparency', { transparency: nextTransparency });
+
+    this.transparencyData = nextTransparency;
     this.saveToStorage(STORAGE_KEYS.TRANSPARENCY, this.transparencyData);
     this.notify();
-
-    try {
-      await fetch('/api/ngo/financial-transparency', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ transparency: this.transparencyData })
-      });
-    } catch (e) {
-      console.warn('[AuthoritativeOrgService] Server update error:', e);
-    }
-
     return this.transparencyData;
   }
 
   public async saveTeamMember(member: Partial<VerifiedTeamMember> & { name: string; designation: string }): Promise<VerifiedTeamMember> {
     const today = new Date().toISOString().split('T')[0];
+    const nextTeam = [...this.teamMembers];
     let saved: VerifiedTeamMember;
 
     if (member.id) {
-      // Edit existing
-      const index = this.teamMembers.findIndex(m => m.id === member.id);
+      const index = nextTeam.findIndex(m => m.id === member.id);
       if (index >= 0) {
-        this.teamMembers[index] = {
-          ...this.teamMembers[index],
+        saved = {
+          ...nextTeam[index],
           ...member,
           lastVerifiedDate: today
         };
-        saved = this.teamMembers[index];
+        nextTeam[index] = saved;
       } else {
         saved = {
           id: member.id,
@@ -218,10 +233,9 @@ class AuthoritativeOrgService {
           approvalStatus: member.approvalStatus || 'pending_verification',
           lastVerifiedDate: today
         };
-        this.teamMembers.push(saved);
+        nextTeam.push(saved);
       }
     } else {
-      // Create new
       saved = {
         id: `team-${Date.now()}`,
         name: member.name,
@@ -236,59 +250,40 @@ class AuthoritativeOrgService {
         approvalStatus: member.approvalStatus || 'pending_verification',
         lastVerifiedDate: today
       };
-      this.teamMembers.push(saved);
+      nextTeam.push(saved);
     }
 
+    await this.persistToServer('/api/ngo/team', { team: nextTeam });
+
+    this.teamMembers = nextTeam;
     this.saveToStorage(STORAGE_KEYS.TEAM, this.teamMembers);
     this.notify();
-
-    try {
-      await fetch('/api/ngo/team', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ team: this.teamMembers })
-      });
-    } catch (e) {
-      console.warn('[AuthoritativeOrgService] Server update error:', e);
-    }
-
     return saved;
   }
 
   public async toggleTeamMemberApproval(id: string, newStatus: 'approved' | 'pending_verification' | 'archived'): Promise<void> {
-    const member = this.teamMembers.find(m => m.id === id);
-    if (member) {
-      member.approvalStatus = newStatus;
-      member.lastVerifiedDate = new Date().toISOString().split('T')[0];
-      this.saveToStorage(STORAGE_KEYS.TEAM, this.teamMembers);
-      this.notify();
+    const exists = this.teamMembers.some(m => m.id === id);
+    if (!exists) return;
 
-      try {
-        await fetch('/api/ngo/team', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ team: this.teamMembers })
-        });
-      } catch (e) {
-        console.warn('[AuthoritativeOrgService] Server update error:', e);
-      }
-    }
+    const today = new Date().toISOString().split('T')[0];
+    const nextTeam = this.teamMembers.map(m =>
+      m.id === id ? { ...m, approvalStatus: newStatus, lastVerifiedDate: today } : m
+    );
+
+    await this.persistToServer('/api/ngo/team', { team: nextTeam });
+
+    this.teamMembers = nextTeam;
+    this.saveToStorage(STORAGE_KEYS.TEAM, this.teamMembers);
+    this.notify();
   }
 
   public async deleteTeamMember(id: string): Promise<void> {
-    this.teamMembers = this.teamMembers.filter(m => m.id !== id);
+    const nextTeam = this.teamMembers.filter(m => m.id !== id);
+    await this.persistToServer('/api/ngo/team', { team: nextTeam });
+
+    this.teamMembers = nextTeam;
     this.saveToStorage(STORAGE_KEYS.TEAM, this.teamMembers);
     this.notify();
-
-    try {
-      await fetch('/api/ngo/team', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ team: this.teamMembers })
-      });
-    } catch (e) {
-      console.warn('[AuthoritativeOrgService] Server update error:', e);
-    }
   }
 }
 

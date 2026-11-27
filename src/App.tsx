@@ -194,11 +194,17 @@ export default function App() {
   }, []);
 
   const isAdmin = user.role === 'admin' || user.role === 'super_admin';
-  const isManagement = user.role === 'management' || user.role === 'program_manager';
+  const isManagement =
+    user.role === 'management' ||
+    user.role === 'program_manager' ||
+    user.role === 'content_manager';
+  const isFinance = user.role === 'finance';
+  const canVerifyDonations = isAdmin || isFinance;
   const isPendingReview = user.volunteerApplicationStatus === 'pending_review';
   const isApplicant = user.role === 'volunteer_applicant' || isPendingReview;
-  const isVolunteer = (user.role === 'volunteer') && !isApplicant && !isPendingReview;
+  const isVolunteer = user.role === 'volunteer' && !isApplicant && !isPendingReview;
   const isStaff = isAdmin || isManagement;
+  const canUseOperationsTools = isAdmin || isManagement || isVolunteer;
   const pendingApprovalsCount = donations.filter(d => !d.approvalStatus || d.approvalStatus === 'pending').length;
   const pendingTasksCount = isStaff
     ? workAssignments.filter(t => t.status !== 'completed' && t.status !== 'cancelled').length
@@ -210,6 +216,7 @@ export default function App() {
     : 0;
 
   const handleContentPublished = (item: ContentSubmissionItem) => {
+    if (!isAdmin) return;
     if (item.contentType === 'project') {
       const target = item.contentData?.targetAmount || 750000;
       const newProj: Project = {
@@ -334,10 +341,27 @@ export default function App() {
 
   const handleUpdateWorkAssignment = (updatedAssignment: WorkAssignment) => {
     // Verify user role is active volunteer (and not volunteer_applicant / pending_review) or admin/management
-    if (user.role === 'volunteer_applicant' || user.volunteerApplicationStatus === 'pending_review' || (user.role !== 'volunteer' && !isAdmin && !isManagement)) {
+    if (isApplicant || (!isVolunteer && !isAdmin && !isManagement)) {
       return;
     }
     setWorkAssignments((prev) => {
+      const existing = prev.find((t) => t.id === updatedAssignment.id);
+      if (!existing) return prev;
+
+      // Enforce horizontal ownership check for volunteers: only tasks assigned to them
+      if (isVolunteer && !isAdmin && !isManagement) {
+        const userEmail = (user.email || '').toLowerCase();
+        const userName = (user.name || '').toLowerCase();
+        const assignedEmail = (existing.assignedTo?.email || '').toLowerCase();
+        const assignedName = (existing.assignedTo?.name || '').toLowerCase();
+        const isAssignedToSelf =
+          (userEmail && assignedEmail === userEmail) ||
+          (userName && assignedName === userName);
+        if (!isAssignedToSelf) {
+          return prev;
+        }
+      }
+
       const updated = prev.map((t) => (t.id === updatedAssignment.id ? updatedAssignment : t));
       localStorage.setItem(WORK_ASSIGNMENTS_STORAGE_KEY, JSON.stringify(updated));
       return updated;
@@ -471,9 +495,9 @@ export default function App() {
     handleSetUser(GUEST_USER);
   };
 
-  // --- 80G Tax Exemption & Badge Approval Handlers ---
+  // --- 80G Tax Exemption & Badge Approval Handlers (Admin & Finance only) ---
   const handleApproveDonation = (donationId: string) => {
-    if (!isAdmin) return;
+    if (!canVerifyDonations) return;
     const nowStr = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
     setDonations((prev) =>
       prev.map((d) => {
@@ -502,7 +526,7 @@ export default function App() {
   };
 
   const handleRejectDonation = (donationId: string, reason: string = 'PAN verification required') => {
-    if (!isAdmin) return;
+    if (!canVerifyDonations) return;
     setDonations((prev) =>
       prev.map((d) => {
         if (d.id === donationId) {
@@ -612,7 +636,15 @@ export default function App() {
           onLogout={handleLogout}
           onOpenAJChat={() => setIsAJChatbotOpen(true)}
           onOpenAdminStudio={isAdmin ? () => setIsAdminStudioOpen(true) : undefined}
+          onOpenAuthoritativeConsole={isAdmin ? () => {
+            setAuthoritativeInitialTab('profile');
+            setIsAuthoritativeConsoleOpen(true);
+          } : undefined}
+          onOpenApprovals={canVerifyDonations ? () => setIsAdminApprovalsOpen(true) : undefined}
+          onOpenWorkAssignments={canUseOperationsTools ? () => setIsWorkAssignmentModalOpen(true) : undefined}
+          onOpenApprovalPipeline={canUseOperationsTools ? () => setIsApprovalPipelineOpen(true) : undefined}
           pendingApprovalsCount={pendingApprovalsCount}
+          pendingTasksCount={pendingTasksCount}
         />
 
         {/* Screen Content */}
@@ -629,24 +661,27 @@ export default function App() {
               dispatches={dispatches}
               user={user}
               donations={donations}
-              onOpenAdminStudio={() => isAdmin && setIsAdminStudioOpen(true)}
+              onOpenAdminStudio={isAdmin ? () => setIsAdminStudioOpen(true) : undefined}
               onEditProject={isAdmin ? handleOpenEditProject : undefined}
               onEditStats={isAdmin ? () => setIsAdminStatsModalOpen(true) : undefined}
               onEditStory={isAdmin ? handleOpenEditStory : undefined}
               onAddNewStory={isAdmin ? () => handleOpenEditStory(null) : undefined}
               onOpenCorporateCSR={() => setIsCSRModalOpen(true)}
               onOpenTaxCert={() => setIsTaxCertModalOpen(true)}
-              onOpenWebhooks={() => setIsWebhooksModalOpen(true)}
+              onOpenWebhooks={isAdmin ? () => setIsWebhooksModalOpen(true) : undefined}
               onOpenAboutOrg={() => setIsAboutOrgOpen(true)}
               onOpenLegalPolicies={(policyId) => {
                 if (policyId) setSelectedPolicyId(policyId);
                 setIsLegalPoliciesOpen(true);
               }}
               onOpenRightsCenter={() => setIsRightsCenterOpen(true)}
-              onOpenAuthoritativeConsole={(tab) => {
+              onOpenAuthoritativeConsole={isAdmin ? (tab) => {
                 if (tab) setAuthoritativeInitialTab(tab);
                 setIsAuthoritativeConsoleOpen(true);
-              }}
+              } : undefined}
+              onOpenWorkAssignments={canUseOperationsTools ? () => setIsWorkAssignmentModalOpen(true) : undefined}
+              onOpenApprovalPipeline={canUseOperationsTools ? () => setIsApprovalPipelineOpen(true) : undefined}
+              pendingTasksCount={pendingTasksCount}
             />
           )}
 
@@ -672,7 +707,13 @@ export default function App() {
               onDonateToProject={handleDonateToProject}
               user={user}
               onEditProject={isAdmin ? handleOpenEditProject : undefined}
-              onAddNewProject={isAdmin ? () => handleOpenEditProject(null) : undefined}
+              onAddNewProject={
+                isAdmin
+                  ? () => handleOpenEditProject(null)
+                  : isManagement
+                  ? () => setIsApprovalPipelineOpen(true)
+                  : undefined
+              }
             />
           )}
 
@@ -717,7 +758,7 @@ export default function App() {
               onOpenAuth={() => setIsAuthOpen(true)}
               onLogHours={handleLogVolunteerHours}
               workAssignments={workAssignments}
-              onOpenWorkAssignments={() => setIsWorkAssignmentModalOpen(true)}
+              onOpenWorkAssignments={canUseOperationsTools ? () => setIsWorkAssignmentModalOpen(true) : undefined}
               onUpdateAssignment={handleUpdateWorkAssignment}
             />
           )}
@@ -770,15 +811,19 @@ export default function App() {
               onLogout={handleLogout}
               onOpenAuth={() => setIsAuthOpen(true)}
               onOpenAdminStudio={isAdmin ? () => setIsAdminStudioOpen(true) : undefined}
-              onOpenApprovals={isAdmin ? () => setIsAdminApprovalsOpen(true) : undefined}
+              onOpenApprovals={canVerifyDonations ? () => setIsAdminApprovalsOpen(true) : undefined}
               onAddNewProject={isAdmin ? () => handleOpenEditProject(null) : undefined}
               onEditStats={isAdmin ? () => setIsAdminStatsModalOpen(true) : undefined}
               workAssignments={workAssignments}
-              onOpenWorkAssignments={() => setIsWorkAssignmentModalOpen(true)}
-              onOpenWebhooks={() => setIsWebhooksModalOpen(true)}
-              onOpenApprovalPipeline={() => setIsApprovalPipelineOpen(true)}
+              onOpenWorkAssignments={canUseOperationsTools ? () => setIsWorkAssignmentModalOpen(true) : undefined}
+              onOpenWebhooks={isAdmin ? () => setIsWebhooksModalOpen(true) : undefined}
+              onOpenApprovalPipeline={canUseOperationsTools ? () => setIsApprovalPipelineOpen(true) : undefined}
               onOpenAdminCertControl={isAdmin ? () => setIsAdminCertControlOpen(true) : undefined}
               onOpenUserManagement={isAdmin ? () => setIsAdminUserManagementOpen(true) : undefined}
+              onOpenAuthoritativeConsole={isAdmin ? (tab) => {
+                if (tab) setAuthoritativeInitialTab(tab);
+                setIsAuthoritativeConsoleOpen(true);
+              } : undefined}
               onOpenAboutOrg={() => setIsAboutOrgOpen(true)}
               onOpenTaxCert={() => setIsTaxCertModalOpen(true)}
               onOpenCorporateCSR={() => setIsCSRModalOpen(true)}
@@ -795,13 +840,14 @@ export default function App() {
             if (policyId) setSelectedPolicyId(policyId);
             setIsLegalPoliciesOpen(true);
           }}
-          onOpenTaxCert={() => setIsTaxCertModalOpen(true)}
+          onOpenRightsCenter={() => setIsRightsCenterOpen(true)}
+          onOpenAboutOrg={() => setIsAboutOrgOpen(true)}
         />
 
       {/* Dynamic Lazy Loaded Modals & Overlay Modules */}
       <Suspense fallback={<ModalLoadingFallback />}>
-        {/* Project Detail Modal */}
-        {selectedProjectForDetail && (
+        {/* Project Detail Modal (only shown if triggered outside dedicated program-detail view) */}
+        {selectedProjectForDetail && currentTab !== 'program-detail' && (
           <ProjectDetailModal
             project={selectedProjectForDetail}
             onClose={() => setSelectedProjectForDetail(null)}
@@ -820,7 +866,7 @@ export default function App() {
             donation={viewingReceipt}
             user={user}
             onClose={() => setViewingReceipt(null)}
-            onApproveDonation={handleApproveDonation}
+            onApproveDonation={canVerifyDonations ? handleApproveDonation : undefined}
             onOpenForm10BE={() => setIsTaxCertModalOpen(true)}
             onOpenAppreciationLetter={(d) => setViewingAppreciationLetter(d)}
           />
@@ -873,10 +919,10 @@ export default function App() {
             user={user}
             onUpdateUser={(updated) => handleSetUser(updated)}
             onClose={() => setIsSettingsOpen(false)}
-            onOpenWebhooks={() => {
+            onOpenWebhooks={isAdmin ? () => {
               setIsSettingsOpen(false);
               setIsWebhooksModalOpen(true);
-            }}
+            } : undefined}
             onOpenRightsCenter={() => {
               setIsSettingsOpen(false);
               setIsRightsCenterOpen(true);
@@ -890,8 +936,8 @@ export default function App() {
           />
         )}
 
-        {/* Automated Donor WhatsApp & Mail Notification Webhooks Hub */}
-        {isWebhooksModalOpen && (
+        {/* Automated Donor WhatsApp & Mail Notification Webhooks Hub (Admin Only) */}
+        {isAdmin && isWebhooksModalOpen && (
           <NotificationWebhooksModal
             isOpen={isWebhooksModalOpen}
             onClose={() => setIsWebhooksModalOpen(false)}
@@ -908,8 +954,8 @@ export default function App() {
           />
         )}
 
-        {/* Admin 80G Tax Exemption & Badge Approvals Queue Modal */}
-        {isAdmin && isAdminApprovalsOpen && (
+        {/* Admin & Finance 80G Tax Exemption & Badge Approvals Queue Modal */}
+        {canVerifyDonations && isAdminApprovalsOpen && (
           <AdminApprovalsModal
             isOpen={isAdminApprovalsOpen}
             onClose={() => setIsAdminApprovalsOpen(false)}
@@ -950,8 +996,8 @@ export default function App() {
           />
         )}
 
-        {/* Admin Program & Media Editor Modal (with local image file upload) */}
-        {isAdminProjectModalOpen && (
+        {/* Admin Program & Media Editor Modal (Admin Only) */}
+        {isAdmin && isAdminProjectModalOpen && (
           <AdminProjectModal
             isOpen={isAdminProjectModalOpen}
             onClose={() => {
@@ -980,8 +1026,8 @@ export default function App() {
           />
         )}
 
-        {/* Admin Impact Story & Beneficiary Modal (with local image file upload) */}
-        {isAdminStoryModalOpen && (
+        {/* Admin Impact Story & Beneficiary Modal (Admin Only) */}
+        {isAdmin && isAdminStoryModalOpen && (
           <AdminStoryModal
             isOpen={isAdminStoryModalOpen}
             onClose={() => {
@@ -996,7 +1042,7 @@ export default function App() {
         )}
 
         {/* Field Work & Operations Assignment Hub (Admin -> Management -> Volunteer Hierarchy) */}
-        {isWorkAssignmentModalOpen && (
+        {canUseOperationsTools && isWorkAssignmentModalOpen && (
           <WorkAssignmentModal
             isOpen={isWorkAssignmentModalOpen}
             onClose={() => setIsWorkAssignmentModalOpen(false)}
@@ -1043,7 +1089,7 @@ export default function App() {
         )}
 
         {/* Content & Work Approval Workflow Pipeline Modal (Admin -> Mgmt -> Volunteer -> Public) */}
-        {isApprovalPipelineOpen && (
+        {canUseOperationsTools && isApprovalPipelineOpen && (
           <ContentApprovalPipelineModal
             isOpen={isApprovalPipelineOpen}
             onClose={() => setIsApprovalPipelineOpen(false)}
@@ -1144,26 +1190,25 @@ export default function App() {
       </Suspense>
 
       {/* Floating AJ AI Guide Trigger */}
-      <aside 
-        aria-label="AI Guide Help Trigger"
-        className="fixed bottom-4 right-4 z-40"
-      >
-        <button
-          id="floating-aj-chat-btn"
-          type="button"
-          onClick={() => setIsAJChatbotOpen(true)}
-          className="flex items-center gap-2 bg-gradient-to-r from-orange-600 via-amber-600 to-orange-700 hover:from-orange-500 hover:to-amber-500 text-white font-black text-xs px-3.5 py-2.5 rounded-full shadow-lg border border-orange-400/40 cursor-pointer active:scale-95 transition-all group"
-          title="Ask AJ: Verified HELPS NGO AI Guide"
-          aria-label="Open AJ AI Guide"
+      {currentTab !== 'aj-assistant' && (
+        <aside
+          aria-label="AI Guide Help Trigger"
+          className="fixed bottom-4 right-4 z-40"
         >
-          <div className="relative">
-            <Bot className="w-4 h-4 text-white group-hover:rotate-12 transition-transform" />
-            <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
-          </div>
-          <span className="hidden sm:inline tracking-wider uppercase text-[11px]">Ask AJ (AI Guide)</span>
-          <span className="sm:hidden tracking-wider uppercase text-[10px]">Ask AJ</span>
-        </button>
-      </aside>
+          <button
+            id="floating-aj-chat-btn"
+            type="button"
+            onClick={() => setIsAJChatbotOpen(true)}
+            className="flex items-center gap-2 bg-stone-900 hover:bg-orange-600 text-white font-bold text-xs px-4 py-2.5 rounded-full shadow-lg border border-stone-700 cursor-pointer active:scale-95 transition-all group"
+            title="Ask AJ: Verified HELPS NGO AI Guide"
+            aria-label="Open AJ AI Guide"
+          >
+            <Bot className="w-4 h-4 text-orange-400 group-hover:text-white transition-colors" />
+            <span className="hidden sm:inline tracking-wider uppercase text-[11px]">Ask AJ</span>
+            <span className="sm:hidden tracking-wider uppercase text-[10px]">Ask AJ</span>
+          </button>
+        </aside>
+      )}
 
       {/* Statutory DPDP Act 2023 Consent & Privacy Preference Notice Banner */}
       <DpdpConsentBanner

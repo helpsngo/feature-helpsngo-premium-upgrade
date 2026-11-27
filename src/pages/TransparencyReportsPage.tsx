@@ -29,6 +29,7 @@ export const TransparencyReportsPage: React.FC<TransparencyReportsPageProps> = (
   const orgProfile = authoritativeOrgService.getProfile();
   const transparency = authoritativeOrgService.getFinancialTransparency();
   const [selectedFY, setSelectedFY] = useState(transparency.annualReports[0]?.financialYear || 'FY 2024-2025');
+  const [documentNotice, setDocumentNotice] = useState<{ title: string; details: string } | null>(null);
 
   const activeReport = transparency.annualReports.find(r => r.financialYear === selectedFY) || transparency.annualReports[0];
 
@@ -203,13 +204,32 @@ export const TransparencyReportsPage: React.FC<TransparencyReportsPageProps> = (
 
                 <button
                   type="button"
-                  onClick={() => alert(`Official CA-audited balance sheet and Form 10B return for ${activeReport.financialYear} is archived at HELPS Welfare Society office and available upon request.`)}
+                  onClick={() => setDocumentNotice({
+                    title: `${activeReport.financialYear} — ${activeReport.title}`,
+                    details: `Official CA-audited balance sheet and Form 10B return (${activeReport.auditorFirm}, filed ${activeReport.filingDate}) is archived at the HELPS Welfare Society registered office in Ludhiana and verifiable upon official donor or statutory inquiry at ${orgProfile.primaryEmail}.`
+                  })}
                   className="inline-flex items-center gap-2 px-4 py-2 bg-stone-900 dark:bg-white text-white dark:text-stone-900 font-semibold text-xs rounded-xl hover:bg-stone-800 dark:hover:bg-zinc-200 transition-colors shrink-0 cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>Download CA Statement</span>
+                  <span>Request CA Statement</span>
                 </button>
               </div>
+
+              {documentNotice && (
+                <div className="mt-4 p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/50 flex items-start justify-between gap-4 text-xs">
+                  <div className="space-y-1">
+                    <div className="font-bold text-emerald-900 dark:text-emerald-200">{documentNotice.title}</div>
+                    <p className="text-emerald-800 dark:text-emerald-300 leading-relaxed">{documentNotice.details}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setDocumentNotice(null)}
+                    className="text-emerald-700 dark:text-emerald-400 font-bold hover:underline shrink-0 cursor-pointer"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
 
               {/* Financial Summary Table */}
               <div className="mt-6 overflow-x-auto">
@@ -317,7 +337,11 @@ export const TransparencyReportsPage: React.FC<TransparencyReportsPageProps> = (
                       if (cert.id === 'cert-80g' && onOpenTaxCert) {
                         onOpenTaxCert();
                       } else {
-                        alert(`Official copy of ${cert.certificateName} (${cert.registrationNumber}) is available at society registered office.`);
+                        setDocumentNotice({
+                          title: `${cert.certificateName} (${cert.registrationNumber})`,
+                          details: `Issued by ${cert.issuingAuthority} (Effective: ${cert.validFrom}, Validity: ${cert.validUntil}). Certified hardcopy is maintained at H.No-2, Gill Road, Ludhiana, and can be verified via ${orgProfile.grievanceEmail}.`
+                        });
+                        window.scrollTo({ top: 380, behavior: 'smooth' });
                       }
                     }}
                     className="text-orange-600 dark:text-orange-400 font-semibold hover:underline flex items-center gap-1"

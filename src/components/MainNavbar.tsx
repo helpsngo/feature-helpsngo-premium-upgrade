@@ -20,7 +20,11 @@ import {
   HelpCircle,
   Building2,
   Scale,
-  Award
+  Award,
+  Briefcase,
+  FileCheck2,
+  Sliders,
+  LayoutDashboard
 } from 'lucide-react';
 import { LanguageSelector } from './LanguageSelector';
 import { authoritativeOrgService } from '../services/authoritativeOrgService';
@@ -33,7 +37,12 @@ interface MainNavbarProps {
   onLogout?: () => void;
   onOpenAJChat?: () => void;
   onOpenAdminStudio?: () => void;
+  onOpenAuthoritativeConsole?: () => void;
+  onOpenApprovals?: () => void;
+  onOpenWorkAssignments?: () => void;
+  onOpenApprovalPipeline?: () => void;
   pendingApprovalsCount?: number;
+  pendingTasksCount?: number;
 }
 
 export const MainNavbar: React.FC<MainNavbarProps> = ({
@@ -44,15 +53,39 @@ export const MainNavbar: React.FC<MainNavbarProps> = ({
   onLogout,
   onOpenAJChat,
   onOpenAdminStudio,
-  pendingApprovalsCount = 0
+  onOpenAuthoritativeConsole,
+  onOpenApprovals,
+  onOpenWorkAssignments,
+  onOpenApprovalPipeline,
+  pendingApprovalsCount = 0,
+  pendingTasksCount = 0
 }) => {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [activeDropdown, setActiveDropdown] = useState<string | null>(null);
 
   const isGuest = !user || user.role === 'guest';
   const isAdmin = user?.role === 'admin' || user?.role === 'super_admin';
-  const isManagement = user?.role === 'management' || user?.role === 'program_manager';
-  const isVolunteer = user?.role === 'volunteer';
+  const isManagement =
+    user?.role === 'management' ||
+    user?.role === 'program_manager' ||
+    user?.role === 'content_manager';
+  const isFinance = user?.role === 'finance';
+  const isApplicant =
+    user?.role === 'volunteer_applicant' ||
+    user?.volunteerApplicationStatus === 'pending_review';
+  const isVolunteer = user?.role === 'volunteer' && !isApplicant;
+
+  const roleDisplayLabel = isAdmin
+    ? 'Admin'
+    : isManagement
+    ? 'Management'
+    : isFinance
+    ? 'Finance'
+    : isVolunteer
+    ? 'Volunteer'
+    : isApplicant
+    ? 'Applicant'
+    : 'Supporter';
 
   // Close mobile drawer on tab navigation or resize
   useEffect(() => {
@@ -116,7 +149,7 @@ export const MainNavbar: React.FC<MainNavbarProps> = ({
       {/* Main Top Navigation Header */}
       <header 
         role="banner"
-        className="sticky top-0 z-40 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-md border-b border-stone-200/80 dark:border-zinc-800 shadow-2xs transition-colors"
+        className="sticky top-0 z-40 bg-[#FAF8F4]/92 dark:bg-[#0C0C0E]/92 backdrop-blur-md border-b border-stone-200/80 dark:border-zinc-800/90 transition-colors"
       >
         <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 sm:h-20 flex items-center justify-between gap-4">
           
@@ -383,23 +416,34 @@ export const MainNavbar: React.FC<MainNavbarProps> = ({
             )}
 
             {/* Portal / Account Trigger */}
-            {onOpenAuth && (
+            {isGuest ? (
+              onOpenAuth && (
+                <button
+                  type="button"
+                  onClick={onOpenAuth}
+                  className="hidden sm:flex items-center gap-1.5 px-3 py-2 rounded-full border border-stone-200 dark:border-zinc-700 text-xs font-semibold text-zinc-700 dark:text-zinc-300 hover:bg-stone-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                >
+                  <LogIn className="w-3.5 h-3.5 text-stone-500" />
+                  <span>Portal Sign In</span>
+                </button>
+              )
+            ) : (
               <button
                 type="button"
-                onClick={onOpenAuth}
-                className="hidden sm:flex items-center gap-1.5 px-3 py-2 rounded-full border border-stone-200 dark:border-zinc-700 text-xs font-semibold text-zinc-700 dark:text-zinc-300 hover:bg-stone-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                id="navbar-my-portal-btn"
+                onClick={() => handleNav('profile')}
+                className={`hidden sm:flex items-center gap-1.5 px-3 py-2 rounded-full border text-xs font-semibold transition-colors cursor-pointer ${
+                  currentTab === 'profile'
+                    ? 'border-orange-500 bg-orange-50 dark:bg-orange-950/40 text-orange-700 dark:text-orange-300'
+                    : 'border-stone-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-200 hover:bg-stone-100 dark:hover:bg-zinc-800'
+                }`}
+                title={`Open ${roleDisplayLabel} Workspace`}
               >
-                {isGuest ? (
-                  <>
-                    <LogIn className="w-3.5 h-3.5 text-stone-500" />
-                    <span>Portal Sign In</span>
-                  </>
-                ) : (
-                  <>
-                    <User className="w-3.5 h-3.5 text-orange-600" />
-                    <span className="max-w-[70px] truncate">{user?.name ? user.name.split(' ')[0] : 'Account'}</span>
-                  </>
-                )}
+                <User className="w-3.5 h-3.5 text-orange-600" />
+                <span className="max-w-[80px] truncate">{user?.name ? user.name.split(' ')[0] : 'Portal'}</span>
+                <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-stone-100 dark:bg-zinc-800 text-stone-600 dark:text-zinc-300">
+                  {roleDisplayLabel}
+                </span>
               </button>
             )}
 
@@ -429,6 +473,121 @@ export const MainNavbar: React.FC<MainNavbarProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Role-Scoped Workspace Bar (Visible only to authenticated accounts) */}
+        {!isGuest && (
+          <div className="bg-stone-50 dark:bg-zinc-950 border-t border-stone-200/80 dark:border-zinc-800 px-3 sm:px-6 py-2">
+            <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleNav('profile')}
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-bold transition-colors cursor-pointer ${
+                    currentTab === 'profile'
+                      ? 'bg-stone-900 text-white dark:bg-white dark:text-zinc-900'
+                      : 'bg-white dark:bg-zinc-900 text-zinc-800 dark:text-zinc-200 border border-stone-200 dark:border-zinc-700 hover:border-orange-400'
+                  }`}
+                >
+                  <LayoutDashboard className="w-3.5 h-3.5 text-orange-600" />
+                  <span>{roleDisplayLabel} Workspace</span>
+                </button>
+
+                {isAdmin && onOpenAuthoritativeConsole && (
+                  <button
+                    type="button"
+                    onClick={onOpenAuthoritativeConsole}
+                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-semibold bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-200 border border-stone-200 dark:border-zinc-700 hover:border-orange-400 cursor-pointer"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5 text-purple-600" />
+                    <span>Org Dossier</span>
+                  </button>
+                )}
+
+                {isAdmin && onOpenAdminStudio && (
+                  <button
+                    type="button"
+                    onClick={onOpenAdminStudio}
+                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-semibold bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-200 border border-stone-200 dark:border-zinc-700 hover:border-orange-400 cursor-pointer"
+                  >
+                    <Sliders className="w-3.5 h-3.5 text-orange-600" />
+                    <span>Content Studio</span>
+                  </button>
+                )}
+
+                {(isAdmin || isFinance) && onOpenApprovals && (
+                  <button
+                    type="button"
+                    onClick={onOpenApprovals}
+                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-semibold bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-200 border border-stone-200 dark:border-zinc-700 hover:border-amber-500 cursor-pointer"
+                  >
+                    <Scale className="w-3.5 h-3.5 text-amber-600" />
+                    <span>80G Approvals</span>
+                    {pendingApprovalsCount > 0 && (
+                      <span className="px-1.5 py-0.2 rounded-full bg-amber-100 dark:bg-amber-900/60 text-amber-800 dark:text-amber-300 text-[10px] font-black">
+                        {pendingApprovalsCount}
+                      </span>
+                    )}
+                  </button>
+                )}
+
+                {(isAdmin || isManagement || isVolunteer) && onOpenWorkAssignments && (
+                  <button
+                    type="button"
+                    onClick={onOpenWorkAssignments}
+                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-semibold bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-200 border border-stone-200 dark:border-zinc-700 hover:border-blue-400 cursor-pointer"
+                  >
+                    <Briefcase className="w-3.5 h-3.5 text-blue-600" />
+                    <span>{isVolunteer ? 'My Tasks' : 'Task Manager'}</span>
+                    {pendingTasksCount > 0 && (
+                      <span className="px-1.5 py-0.2 rounded-full bg-blue-100 dark:bg-blue-900/60 text-blue-800 dark:text-blue-300 text-[10px] font-black">
+                        {pendingTasksCount}
+                      </span>
+                    )}
+                  </button>
+                )}
+
+                {(isAdmin || isManagement || isVolunteer) && onOpenApprovalPipeline && (
+                  <button
+                    type="button"
+                    onClick={onOpenApprovalPipeline}
+                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-semibold bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-200 border border-stone-200 dark:border-zinc-700 hover:border-emerald-400 cursor-pointer"
+                  >
+                    <FileCheck2 className="w-3.5 h-3.5 text-emerald-600" />
+                    <span>
+                      {isAdmin
+                        ? 'Approval Pipeline'
+                        : isManagement
+                        ? 'Review Queue'
+                        : 'Submit Report'}
+                    </span>
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2 ml-auto">
+                {onOpenAuth && (
+                  <button
+                    type="button"
+                    onClick={onOpenAuth}
+                    className="text-[11px] font-semibold text-stone-600 dark:text-zinc-400 hover:text-orange-600 cursor-pointer"
+                  >
+                    Switch Account
+                  </button>
+                )}
+                {onLogout && (
+                  <button
+                    type="button"
+                    onClick={onLogout}
+                    className="flex items-center gap-1 text-[11px] font-bold text-rose-600 hover:text-rose-700 cursor-pointer"
+                  >
+                    <LogOut className="w-3 h-3" />
+                    <span>Sign Out</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Mobile Navigation Drawer */}
         {isMobileMenuOpen && (
@@ -597,32 +756,59 @@ export const MainNavbar: React.FC<MainNavbarProps> = ({
             </div>
 
             {/* Auth / Profile Link */}
-            <div className="pt-2 border-t border-stone-100 dark:border-zinc-800 flex items-center justify-between">
-              {onOpenAuth && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsMobileMenuOpen(false);
-                    onOpenAuth();
-                  }}
-                  className="flex items-center gap-2 text-xs font-bold text-zinc-800 dark:text-zinc-200"
-                >
-                  <User className="w-4 h-4 text-orange-600" />
-                  <span>{isGuest ? 'Sign In / Register' : `Signed in as ${user?.name}`}</span>
-                </button>
-              )}
-              {!isGuest && onLogout && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsMobileMenuOpen(false);
-                    onLogout();
-                  }}
-                  className="text-xs font-bold text-rose-600 flex items-center gap-1"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                  <span>Sign Out</span>
-                </button>
+            <div className="pt-2 border-t border-stone-100 dark:border-zinc-800 space-y-2">
+              {!isGuest ? (
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleNav('profile')}
+                    className="flex items-center gap-2 text-xs font-bold text-zinc-900 dark:text-white cursor-pointer"
+                  >
+                    <LayoutDashboard className="w-4 h-4 text-orange-600" />
+                    <span>{user?.name} ({roleDisplayLabel} Workspace)</span>
+                  </button>
+                  <div className="flex items-center gap-3">
+                    {onOpenAuth && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsMobileMenuOpen(false);
+                          onOpenAuth();
+                        }}
+                        className="text-xs font-semibold text-stone-500 hover:text-orange-600 cursor-pointer"
+                      >
+                        Switch
+                      </button>
+                    )}
+                    {onLogout && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsMobileMenuOpen(false);
+                          onLogout();
+                        }}
+                        className="text-xs font-bold text-rose-600 flex items-center gap-1 cursor-pointer"
+                      >
+                        <LogOut className="w-3.5 h-3.5" />
+                        <span>Sign Out</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                onOpenAuth && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsMobileMenuOpen(false);
+                      onOpenAuth();
+                    }}
+                    className="flex items-center gap-2 text-xs font-bold text-zinc-800 dark:text-zinc-200 cursor-pointer"
+                  >
+                    <User className="w-4 h-4 text-orange-600" />
+                    <span>Sign In / Register</span>
+                  </button>
+                )
               )}
             </div>
           </div>

@@ -6,3 +6,5 @@ coverage/
 *.log
 .env*
 !.env.example
+data/.admin_auth_hash.json
+

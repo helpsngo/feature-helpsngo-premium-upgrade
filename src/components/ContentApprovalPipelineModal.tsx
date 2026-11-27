@@ -102,20 +102,25 @@ export const ContentApprovalPipelineModal: React.FC<ContentApprovalPipelineModal
   const [newBatchTargetRole, setNewBatchTargetRole] = useState<'management' | 'volunteer'>('management');
   const [newBatchDeadline, setNewBatchDeadline] = useState('2026-09-15');
 
+  const canFinalApprove = RBAC.canFinalApproveAndPublish(currentRole);
+  const canReviewSubmissions = RBAC.canReviewVolunteerSubmissions(currentRole);
+  const canViewAuditLogs = RBAC.canViewAuditLogs(currentRole);
+  const canCreateContent = RBAC.canCreateContent(currentRole);
+
   // Load latest data on modal open
   useEffect(() => {
     if (isOpen) {
       setSubmissions(getStoredSubmissions());
       setBatches(getStoredBatches());
-      setAuditLogs(getStoredAuditLogs());
+      setAuditLogs(canViewAuditLogs ? getStoredAuditLogs() : []);
       
-      // Auto switch to appropriate starting tab based on role
-      if (currentRole === 'admin') setActiveTab('admin_approval');
-      else if (currentRole === 'management') setActiveTab('mgmt_review');
-      else if (currentRole === 'volunteer') setActiveTab('submit_new');
-      else setActiveTab('audit_logs');
+      // Auto switch to appropriate starting tab based on verified permissions
+      if (canFinalApprove) setActiveTab('admin_approval');
+      else if (canReviewSubmissions) setActiveTab('mgmt_review');
+      else if (canCreateContent) setActiveTab('submit_new');
+      else setActiveTab('batches');
     }
-  }, [isOpen, currentRole]);
+  }, [isOpen, currentRole, canFinalApprove, canReviewSubmissions, canViewAuditLogs, canCreateContent]);
 
   if (!isOpen) return null;
 
@@ -131,13 +136,13 @@ export const ContentApprovalPipelineModal: React.FC<ContentApprovalPipelineModal
   // 1. Volunteer/Management submits new content
   const handleSubmitNewContent = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newTitle.trim() || !newSummary.trim()) return;
+    if (!canCreateContent || !newTitle.trim() || !newSummary.trim()) return;
 
-    // If Admin creates, it can be published directly or staged
-    const initialStatus = currentRole === 'admin' 
-      ? 'published' 
-      : currentRole === 'management' 
-      ? 'pending_admin_approval' 
+    // If Admin creates, it can be published directly; Management routes to Admin; Volunteer routes to Management
+    const initialStatus = canFinalApprove
+      ? 'published'
+      : canReviewSubmissions
+      ? 'pending_admin_approval'
       : 'pending_management_review';
 
     const newItem: ContentSubmissionItem = {
@@ -207,7 +212,7 @@ export const ContentApprovalPipelineModal: React.FC<ContentApprovalPipelineModal
       if (onContentPublished) onContentPublished(newItem);
     }
 
-    setActiveTab(currentRole === 'admin' ? 'admin_approval' : currentRole === 'management' ? 'mgmt_review' : 'batches');
+    setActiveTab(canFinalApprove ? 'admin_approval' : canReviewSubmissions ? 'mgmt_review' : 'batches');
   };
 
   // 2. Management Reviews & Endorses to Admin
@@ -300,7 +305,8 @@ export const ContentApprovalPipelineModal: React.FC<ContentApprovalPipelineModal
 
   // 4. Admin / Management Requests Revisions or Rejection
   const handleRejectOrRequestChanges = (item: ContentSubmissionItem) => {
-    const isAdm = currentRole === 'admin';
+    if (!canFinalApprove && !canReviewSubmissions) return;
+    const isAdm = canFinalApprove;
     const comments = reviewComments.trim() || 'Additional verification required from field coordinators.';
 
     const updated = submissions.map(s => {
@@ -437,48 +443,52 @@ export const ContentApprovalPipelineModal: React.FC<ContentApprovalPipelineModal
           </button>
         </div>
 
-        {/* Modal Navigation Tabs */}
+        {/* Modal Navigation Tabs (Strictly RBAC Gated) */}
         <div className="px-4 pt-3 pb-2 bg-gray-50 dark:bg-gray-950 border-b border-gray-200 dark:border-gray-800 flex flex-wrap items-center justify-between gap-2 text-xs font-bold">
           <div className="flex items-center gap-1.5 flex-wrap">
-            {/* Admin Desk Tab (Visible to all, action guarded for Admin) */}
-            <button
-              id="pipeline-tab-admin"
-              type="button"
-              onClick={() => setActiveTab('admin_approval')}
-              className={`flex items-center gap-1.5 px-3 py-2 rounded-xl transition-all cursor-pointer ${
-                activeTab === 'admin_approval'
-                  ? 'bg-purple-600 text-white shadow-xs'
-                  : 'text-gray-600 dark:text-gray-400 hover:bg-gray-200 dark:hover:bg-gray-800'
-              }`}
-            >
-              <ShieldCheck className="w-3.5 h-3.5" />
-              <span>Admin Approval Desk</span>
-              {pendingAdminCount > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full bg-white text-purple-700 text-[10px] font-black">
-                  {pendingAdminCount}
-                </span>
-              )}
-            </button>
+            {/* Admin Desk Tab (Admin Only) */}
+            {canFinalApprove && (
+              <button
+                id="pipeline-tab-admin"
+                type="button"
+                onClick={() => setActiveTab('admin_approval')}
+                className={`flex items-center gap-1.5 px-3 py-2 rounded-xl transition-all cursor-pointer ${
+                  activeTab === 'admin_approval'
+                    ? 'bg-purple-600 text-white shadow-xs'
+                    : 'text-gray-600 dark:text-gray-400 hover:bg-gray-200 dark:hover:bg-gray-800'
+                }`}
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>Admin Approval Desk</span>
+                {pendingAdminCount > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-full bg-white text-purple-700 text-[10px] font-black">
+                    {pendingAdminCount}
+                  </span>
+                )}
+              </button>
+            )}
 
-            {/* Management Review Queue Tab */}
-            <button
-              id="pipeline-tab-mgmt"
-              type="button"
-              onClick={() => setActiveTab('mgmt_review')}
-              className={`flex items-center gap-1.5 px-3 py-2 rounded-xl transition-all cursor-pointer ${
-                activeTab === 'mgmt_review'
-                  ? 'bg-blue-600 text-white shadow-xs'
-                  : 'text-gray-600 dark:text-gray-400 hover:bg-gray-200 dark:hover:bg-gray-800'
-              }`}
-            >
-              <Briefcase className="w-3.5 h-3.5" />
-              <span>Management Review</span>
-              {pendingMgmtCount > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full bg-white text-blue-700 text-[10px] font-black">
-                  {pendingMgmtCount}
-                </span>
-              )}
-            </button>
+            {/* Management Review Queue Tab (Admin & Management/Content Manager) */}
+            {canReviewSubmissions && (
+              <button
+                id="pipeline-tab-mgmt"
+                type="button"
+                onClick={() => setActiveTab('mgmt_review')}
+                className={`flex items-center gap-1.5 px-3 py-2 rounded-xl transition-all cursor-pointer ${
+                  activeTab === 'mgmt_review'
+                    ? 'bg-blue-600 text-white shadow-xs'
+                    : 'text-gray-600 dark:text-gray-400 hover:bg-gray-200 dark:hover:bg-gray-800'
+                }`}
+              >
+                <Briefcase className="w-3.5 h-3.5" />
+                <span>Management Review</span>
+                {pendingMgmtCount > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-full bg-white text-blue-700 text-[10px] font-black">
+                    {pendingMgmtCount}
+                  </span>
+                )}
+              </button>
+            )}
 
             {/* Batches Tab */}
             <button
@@ -495,45 +505,49 @@ export const ContentApprovalPipelineModal: React.FC<ContentApprovalPipelineModal
               <span>Batch Manager</span>
             </button>
 
-            {/* Audit Logs Tab */}
-            <button
-              id="pipeline-tab-audit"
-              type="button"
-              onClick={() => setActiveTab('audit_logs')}
-              className={`flex items-center gap-1.5 px-3 py-2 rounded-xl transition-all cursor-pointer ${
-                activeTab === 'audit_logs'
-                  ? 'bg-zinc-800 text-white shadow-xs'
-                  : 'text-gray-600 dark:text-gray-400 hover:bg-gray-200 dark:hover:bg-gray-800'
-              }`}
-            >
-              <History className="w-3.5 h-3.5" />
-              <span>Activity & Audit Log</span>
-            </button>
+            {/* Audit Logs Tab (Admin Only per ROLE_PERMISSIONS_MAP) */}
+            {canViewAuditLogs && (
+              <button
+                id="pipeline-tab-audit"
+                type="button"
+                onClick={() => setActiveTab('audit_logs')}
+                className={`flex items-center gap-1.5 px-3 py-2 rounded-xl transition-all cursor-pointer ${
+                  activeTab === 'audit_logs'
+                    ? 'bg-zinc-800 text-white shadow-xs'
+                    : 'text-gray-600 dark:text-gray-400 hover:bg-gray-200 dark:hover:bg-gray-800'
+                }`}
+              >
+                <History className="w-3.5 h-3.5" />
+                <span>Activity & Audit Log</span>
+              </button>
+            )}
           </div>
 
           {/* New Submission CTA */}
-          <button
-            id="pipeline-tab-submit-new"
-            type="button"
-            onClick={() => setActiveTab('submit_new')}
-            className={`flex items-center gap-1.5 px-3 py-2 rounded-xl transition-all cursor-pointer ${
-              activeTab === 'submit_new'
-                ? 'bg-emerald-600 text-white shadow-xs'
-                : 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100'
-            }`}
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Submit Content</span>
-          </button>
+          {canCreateContent && (
+            <button
+              id="pipeline-tab-submit-new"
+              type="button"
+              onClick={() => setActiveTab('submit_new')}
+              className={`flex items-center gap-1.5 px-3 py-2 rounded-xl transition-all cursor-pointer ${
+                activeTab === 'submit_new'
+                  ? 'bg-emerald-600 text-white shadow-xs'
+                  : 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100'
+              }`}
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Submit Content</span>
+            </button>
+          )}
         </div>
 
         {/* Modal Main Body Content */}
         <div className="p-4 sm:p-6 space-y-4">
           
           {/* ========================================================= */}
-          {/* TAB 1: ADMIN APPROVAL DESK (Full Control) */}
+          {/* TAB 1: ADMIN APPROVAL DESK (Admin Only) */}
           {/* ========================================================= */}
-          {activeTab === 'admin_approval' && (
+          {activeTab === 'admin_approval' && canFinalApprove && (
             <div className="space-y-4 animate-fadeIn">
               <div className="bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-800 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
@@ -698,7 +712,7 @@ export const ContentApprovalPipelineModal: React.FC<ContentApprovalPipelineModal
           {/* ========================================================= */}
           {/* TAB 2: MANAGEMENT REVIEW QUEUE (Controlled Write) */}
           {/* ========================================================= */}
-          {activeTab === 'mgmt_review' && (
+          {activeTab === 'mgmt_review' && canReviewSubmissions && (
             <div className="space-y-4 animate-fadeIn">
               <div className="bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
@@ -926,7 +940,7 @@ export const ContentApprovalPipelineModal: React.FC<ContentApprovalPipelineModal
                         onChange={(e) => setNewBatchTargetRole(e.target.value as any)}
                         className="w-full text-xs p-2.5 rounded-xl border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-gray-900 dark:text-white"
                       >
-                        {currentRole === 'admin' && (
+                        {canFinalApprove && (
                           <option value="management">Priya Sharma (Field Operations Manager)</option>
                         )}
                         <option value="volunteer">Rahul Verma (Field Volunteer)</option>
@@ -1046,9 +1060,9 @@ export const ContentApprovalPipelineModal: React.FC<ContentApprovalPipelineModal
           )}
 
           {/* ========================================================= */}
-          {/* TAB 4: AUDIT LOGS & ACTIVITY HISTORY */}
+          {/* TAB 4: AUDIT LOGS & ACTIVITY HISTORY (Admin Only) */}
           {/* ========================================================= */}
-          {activeTab === 'audit_logs' && (
+          {activeTab === 'audit_logs' && canViewAuditLogs && (
             <div className="space-y-4 animate-fadeIn">
               <div className="bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
@@ -1134,7 +1148,7 @@ export const ContentApprovalPipelineModal: React.FC<ContentApprovalPipelineModal
           {/* ========================================================= */}
           {/* TAB 5: SUBMIT NEW CONTENT (Auto-routed by Role) */}
           {/* ========================================================= */}
-          {activeTab === 'submit_new' && (
+          {activeTab === 'submit_new' && canCreateContent && (
             <form onSubmit={handleSubmitNewContent} className="space-y-4 animate-fadeIn">
               <div className="bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-2xl p-4 flex items-center justify-between">
                 <div className="flex items-center gap-3">
@@ -1146,9 +1160,9 @@ export const ContentApprovalPipelineModal: React.FC<ContentApprovalPipelineModal
                       Submit New Field Content or Project
                     </h3>
                     <p className="text-xs text-emerald-800 dark:text-emerald-300">
-                      {currentRole === 'admin'
+                      {canFinalApprove
                         ? 'Admin can publish directly to live portals or store for dispatch.'
-                        : currentRole === 'management'
+                        : canReviewSubmissions
                         ? 'Management submissions are automatically routed to Admin for publication approval.'
                         : 'Volunteer reports are routed to Management for verification.'}
                     </p>
@@ -1271,9 +1285,9 @@ export const ContentApprovalPipelineModal: React.FC<ContentApprovalPipelineModal
                 >
                   <Send className="w-4 h-4" />
                   <span>
-                    {currentRole === 'admin'
+                    {canFinalApprove
                       ? 'Publish Live Directly'
-                      : currentRole === 'management'
+                      : canReviewSubmissions
                       ? 'Submit to Admin for Approval'
                       : 'Submit to Management for Review'}
                   </span>

@@ -266,7 +266,7 @@ export const VolunteerScreen: React.FC<VolunteerScreenProps> = ({
   }
 
   return (
-    <div className="pb-8 p-3.5 sm:p-4 space-y-4 animate-fadeIn">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 pb-12 space-y-5 animate-fadeIn">
       {/* Admin / Management Banner */}
       {isAdmin && (
         <div className="bg-gradient-to-r from-purple-900 to-indigo-900 text-white rounded-[2rem] p-4 shadow-sm border border-purple-800 flex flex-wrap items-center justify-between gap-3">

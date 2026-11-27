@@ -80,6 +80,7 @@ interface ProfileScreenProps {
   onOpenCorporateCSR?: () => void;
   onOpenRightsCenter?: () => void;
   onOpenDataDeletion?: () => void;
+  onOpenAuthoritativeConsole?: (tab?: 'profile' | 'impact' | 'transparency' | 'team') => void;
 }
 
 interface CustomTooltipProps {
@@ -133,6 +134,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   onOpenCorporateCSR,
   onOpenRightsCenter,
   onOpenDataDeletion,
+  onOpenAuthoritativeConsole,
   onSelectUser
 }) => {
   const [showAllHistory, setShowAllHistory] = useState<boolean>(false);
@@ -147,14 +149,20 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
 
   const isGuest = !user || user.role === 'guest';
   const isAdmin = user?.role === 'admin' || user?.role === 'super_admin';
-  const isManagement = user?.role === 'management' || user?.role === 'program_manager' || user?.role === 'finance_manager' || user?.role === 'content_manager';
-  const isVolunteer = user?.role === 'volunteer';
+  const isFinance = user?.role === 'finance';
+  const isManagement =
+    user?.role === 'management' ||
+    user?.role === 'program_manager' ||
+    user?.role === 'content_manager';
+  const isApplicant =
+    user?.role === 'volunteer_applicant' ||
+    user?.volunteerApplicationStatus === 'pending_review';
+  const isVolunteer = user?.role === 'volunteer' && !isApplicant;
   const isDonor = user?.role === 'donor';
-  const isApplicant = user?.role === 'volunteer_applicant';
 
-  // Filter donations strictly belonging to this user (or all if admin)
+  // Filter donations strictly belonging to this user (or all if admin or finance)
   const userDonations = useMemo(() => {
-    if (isAdmin) {
+    if (isAdmin || isFinance) {
       return donations;
     }
     const currentEmail = user?.email?.toLowerCase() || '';
@@ -162,7 +170,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
       (d.donorEmail && d.donorEmail.toLowerCase() === currentEmail) ||
       (!d.donorEmail && currentEmail === 'alex.johnson@example.com')
     );
-  }, [donations, user, isAdmin]);
+  }, [donations, user, isAdmin, isFinance]);
 
   const pendingApprovalsCount = donations.filter(d => !d.approvalStatus || d.approvalStatus === 'pending').length;
 
@@ -436,7 +444,7 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   // AUTHENTICATED USER DASHBOARD (SHOWN STRICTLY AS PER AUTHORITY)
   // =========================================================================
   return (
-    <div className="pb-8 p-3.5 sm:p-4 space-y-4 animate-fadeIn">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 pb-12 space-y-5 animate-fadeIn">
       {/* Bento Profile Overview Tile */}
       <section className="bg-white border border-gray-200 rounded-[2rem] p-6 text-center shadow-xs relative overflow-hidden">
         <div className="flex flex-col items-center">
@@ -580,6 +588,20 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
                   </span>
                   <ChevronRight className="w-4 h-4 text-purple-300" />
                 </div>
+              </button>
+            )}
+
+            {onOpenAuthoritativeConsole && (
+              <button
+                id="profile-launch-authoritative-console-btn"
+                onClick={() => onOpenAuthoritativeConsole('profile')}
+                className="p-3 bg-gradient-to-r from-emerald-700 to-teal-700 hover:from-emerald-600 hover:to-teal-600 text-white rounded-2xl font-extrabold text-xs uppercase tracking-wider transition-all flex items-center justify-between shadow-xs col-span-1 sm:col-span-2 cursor-pointer"
+              >
+                <div className="flex items-center gap-2">
+                  <Building2 className="w-4 h-4 text-emerald-200" />
+                  <span>Authoritative Organisation, Impact &amp; Team Console</span>
+                </div>
+                <ChevronRight className="w-4 h-4" />
               </button>
             )}
 
@@ -776,6 +798,64 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
               </div>
               <ChevronRight className="w-4 h-4" />
             </button>
+          </div>
+        </section>
+      )}
+
+      {/* Finance & 80G Verification Desk (Shown strictly for Finance role) */}
+      {isFinance && (
+        <section className="bg-gradient-to-br from-amber-950 via-slate-900 to-stone-950 text-white rounded-[2rem] p-5 shadow-md border border-amber-800/80 space-y-3.5 animate-fadeIn">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <span className="w-8 h-8 rounded-xl bg-amber-600 flex items-center justify-center text-white">
+                <Scale className="w-4 h-4" />
+              </span>
+              <div>
+                <h3 className="text-xs font-black uppercase tracking-wider text-white">
+                  Finance &amp; 80G Verification Desk
+                </h3>
+                <p className="text-[10px] text-amber-200">
+                  Donation verification, 80G tax compliance &amp; Form 10BE ledger
+                </p>
+              </div>
+            </div>
+            <span className="text-[9px] font-black uppercase bg-amber-900 text-amber-200 border border-amber-700 px-2 py-0.5 rounded-full">
+              Finance Officer
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+            {onOpenApprovals && (
+              <button
+                onClick={onOpenApprovals}
+                className="p-3 bg-amber-500 hover:bg-amber-400 text-black rounded-2xl font-black text-xs uppercase tracking-wider transition-all flex items-center justify-between shadow-xs cursor-pointer"
+              >
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-black" />
+                  <span>80G Approvals Queue</span>
+                </div>
+                <div className="flex items-center gap-1">
+                  {pendingApprovalsCount > 0 && (
+                    <span className="bg-black text-amber-300 text-[10px] font-black px-2 py-0.5 rounded-full">
+                      {pendingApprovalsCount} PENDING
+                    </span>
+                  )}
+                  <ChevronRight className="w-4 h-4 text-black" />
+                </div>
+              </button>
+            )}
+            {onOpenTaxCert && (
+              <button
+                onClick={onOpenTaxCert}
+                className="p-3 bg-slate-800 hover:bg-slate-700 text-white rounded-2xl font-bold text-xs uppercase tracking-wider transition-all flex items-center justify-between border border-slate-700 cursor-pointer"
+              >
+                <div className="flex items-center gap-2">
+                  <FileText className="w-4 h-4 text-amber-400" />
+                  <span>Form 10BE &amp; Tax Ledger</span>
+                </div>
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            )}
           </div>
         </section>
       )}

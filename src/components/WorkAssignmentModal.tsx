@@ -184,17 +184,17 @@ export const WorkAssignmentModal: React.FC<WorkAssignmentModalProps> = ({
   onLogVolunteerHours
 }) => {
   const currentUser: UserProfile = propCurrentUser || propUser || {
-    name: 'Amarjeet Kumar',
-    email: 'amar@helpsngo.in',
-    role: 'admin',
-    avatar: 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?auto=format&fit=crop&w=400&q=80',
+    name: 'Guest Visitor',
+    email: '',
+    role: 'guest',
+    avatar: '',
     totalContribution: 0,
     volunteerHours: 0,
-    volunteerLevel: 'Gold',
+    volunteerLevel: 'Public',
     volunteerNextTierHours: 50,
     phone: '',
     taxId: '',
-    currency: 'INR'
+    currency: '₹'
   };
 
   const rawAssignments = propAssignments || propTasks || [];
@@ -245,7 +245,10 @@ export const WorkAssignmentModal: React.FC<WorkAssignmentModalProps> = ({
   const isApplicant = currentUser?.role === 'volunteer_applicant' || isPendingReview;
   const isVolunteer = (currentUser?.role === 'volunteer') && !isApplicant && !isPendingReview;
   const isAdmin = currentUser?.role === 'admin' || currentUser?.role === 'super_admin';
-  const isManagement = currentUser?.role === 'management' || currentUser?.role === 'program_manager';
+  const isManagement =
+    currentUser?.role === 'management' ||
+    currentUser?.role === 'program_manager' ||
+    currentUser?.role === 'content_manager';
   const canAssign = (isAdmin || isManagement) && !isApplicant && !isPendingReview;
 
   // View state
@@ -298,9 +301,14 @@ export const WorkAssignmentModal: React.FC<WorkAssignmentModalProps> = ({
   const [isOfflineSyncModalOpen, setIsOfflineSyncModalOpen] = useState<boolean>(false);
   const [rolePerspective, setRolePerspective] = useState<'auto' | 'management' | 'volunteer' | 'donor'>('auto');
 
-  // Effective role based on logged in user or testing perspective
-  const effectiveRole = rolePerspective === 'auto' ? (currentUser?.role || 'volunteer') : rolePerspective;
-  const isEffectiveManagement = effectiveRole === 'admin' || effectiveRole === 'management';
+  // Effective role: only Admin may preview other perspectives; all other roles are strictly locked to their actual role
+  const effectiveRole = isAdmin && rolePerspective !== 'auto' ? rolePerspective : (currentUser?.role || 'guest');
+  const isEffectiveManagement =
+    effectiveRole === 'admin' ||
+    effectiveRole === 'super_admin' ||
+    effectiveRole === 'management' ||
+    effectiveRole === 'program_manager' ||
+    effectiveRole === 'content_manager';
   const isEffectiveVolunteer = effectiveRole === 'volunteer';
   const isEffectiveDonor = effectiveRole === 'donor';
 
@@ -876,8 +884,8 @@ export const WorkAssignmentModal: React.FC<WorkAssignmentModalProps> = ({
             {/* PWA Offline Sync Badge */}
             <OfflineSyncBadge onClick={() => setIsOfflineSyncModalOpen(true)} />
 
-            {/* Role Profile Perspective Switcher */}
-            {!isApplicant && !isPendingReview && (
+            {/* Role Profile Perspective Switcher (Admin Preview Only) */}
+            {isAdmin && (
               <div className="hidden md:flex items-center bg-white/10 p-0.5 rounded-full border border-white/15 text-[10px] font-bold">
                 <button
                   type="button"
@@ -1381,42 +1389,44 @@ export const WorkAssignmentModal: React.FC<WorkAssignmentModalProps> = ({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1.5 ml-auto">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-gray-500 mr-1 hidden sm:inline">Role View:</span>
-                  <button
-                    type="button"
-                    onClick={() => setRolePerspective('management')}
-                    className={`px-2 py-1 rounded-lg text-[10px] font-bold cursor-pointer transition-all ${
-                      effectiveRole === 'admin' || effectiveRole === 'management'
-                        ? 'bg-purple-700 text-white shadow-2xs'
-                        : 'bg-white/80 hover:bg-white text-gray-700 border border-gray-200'
-                    }`}
-                  >
-                    👔 Mgmt
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setRolePerspective('volunteer')}
-                    className={`px-2 py-1 rounded-lg text-[10px] font-bold cursor-pointer transition-all ${
-                      effectiveRole === 'volunteer'
-                        ? 'bg-blue-700 text-white shadow-2xs'
-                        : 'bg-white/80 hover:bg-white text-gray-700 border border-gray-200'
-                    }`}
-                  >
-                    🤝 Volunteer
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setRolePerspective('donor')}
-                    className={`px-2 py-1 rounded-lg text-[10px] font-bold cursor-pointer transition-all ${
-                      effectiveRole === 'donor'
-                        ? 'bg-emerald-700 text-white shadow-2xs'
-                        : 'bg-white/80 hover:bg-white text-gray-700 border border-gray-200'
-                    }`}
-                  >
-                    💖 Donor
-                  </button>
-                </div>
+                {isAdmin && (
+                  <div className="flex items-center gap-1.5 ml-auto">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-gray-500 mr-1 hidden sm:inline">Admin Preview:</span>
+                    <button
+                      type="button"
+                      onClick={() => setRolePerspective('management')}
+                      className={`px-2 py-1 rounded-lg text-[10px] font-bold cursor-pointer transition-all ${
+                        isEffectiveManagement
+                          ? 'bg-purple-700 text-white shadow-2xs'
+                          : 'bg-white/80 hover:bg-white text-gray-700 border border-gray-200'
+                      }`}
+                    >
+                      👔 Mgmt
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRolePerspective('volunteer')}
+                      className={`px-2 py-1 rounded-lg text-[10px] font-bold cursor-pointer transition-all ${
+                        effectiveRole === 'volunteer'
+                          ? 'bg-blue-700 text-white shadow-2xs'
+                          : 'bg-white/80 hover:bg-white text-gray-700 border border-gray-200'
+                      }`}
+                    >
+                      🤝 Volunteer
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRolePerspective('donor')}
+                      className={`px-2 py-1 rounded-lg text-[10px] font-bold cursor-pointer transition-all ${
+                        effectiveRole === 'donor'
+                          ? 'bg-emerald-700 text-white shadow-2xs'
+                          : 'bg-white/80 hover:bg-white text-gray-700 border border-gray-200'
+                      }`}
+                    >
+                      💖 Donor
+                    </button>
+                  </div>
+                )}
               </div>
 
               {/* Hierarchy Filter Tabs */}

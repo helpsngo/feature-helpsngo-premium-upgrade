@@ -1,7 +1,8 @@
-import express, { Request, Response } from 'express';
+import express, { Request, Response, NextFunction } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import fs from 'fs';
+import crypto from 'crypto';
 import dotenv from 'dotenv';
 
 dotenv.config();
@@ -13,14 +14,230 @@ const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 const isProduction = process.env.NODE_ENV === 'production';
 
-app.use(express.json());
+app.use(express.json({ limit: '2mb' }));
 
 // Security Headers
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('X-XSS-Protection', '1; mode=block');
   next();
+});
+
+// Server-Side Session Token Authority (In-memory signing key; never exposed to clients)
+const SESSION_SIGNING_KEY = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+const SESSION_TTL_MS = 30 * 60 * 1000; // 30 minutes
+const revokedTokens = new Set<string>();
+
+// Optional first-run claimed admin passcode hash (stored in memory/server store only when ADMIN_API_PASSCODE env is unset)
+interface AdminCredentialRecord {
+  salt: string;
+  hash: string;
+  claimedByEmail: string;
+  claimedAt: string;
+}
+
+const ADMIN_CRED_PATH = path.join(__dirname, 'data', '.admin_auth_hash.json');
+const AUTHORIZED_ADMIN_EMAILS = new Set([
+  'amar@helpsngo.in',
+  'admin@helpsngo.in',
+  'helpsngoteam@gmail.com'
+]);
+
+function hashPasscode(passcode: string, salt?: string): { salt: string; hash: string } {
+  const usedSalt = salt || crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(passcode, usedSalt, 64).toString('hex');
+  return { salt: usedSalt, hash: derived };
+}
+
+function timingSafeMatch(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function readClaimedAdminCred(): AdminCredentialRecord | null {
+  try {
+    if (fs.existsSync(ADMIN_CRED_PATH)) {
+      const parsed = JSON.parse(fs.readFileSync(ADMIN_CRED_PATH, 'utf-8'));
+      if (parsed?.salt && parsed?.hash) return parsed;
+    }
+  } catch {
+    // fallback
+  }
+  return null;
+}
+
+function writeClaimedAdminCred(record: AdminCredentialRecord): boolean {
+  try {
+    const dir = path.dirname(ADMIN_CRED_PATH);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(ADMIN_CRED_PATH, JSON.stringify(record, null, 2), { mode: 0o600 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+interface SessionPayload {
+  email: string;
+  role: string;
+  iat: number;
+  exp: number;
+  jti: string;
+}
+
+function signSessionToken(email: string, role: string): string {
+  const payload: SessionPayload = {
+    email: email.toLowerCase(),
+    role,
+    iat: Date.now(),
+    exp: Date.now() + SESSION_TTL_MS,
+    jti: crypto.randomBytes(12).toString('hex')
+  };
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', SESSION_SIGNING_KEY).update(encoded).digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+function verifySessionToken(authHeader?: string): SessionPayload | null {
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
+  const token = authHeader.slice(7).trim();
+  if (!token || revokedTokens.has(token)) return null;
+
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [encoded, providedSig] = parts;
+  const expectedSig = crypto.createHmac('sha256', SESSION_SIGNING_KEY).update(encoded).digest('base64url');
+
+  if (!timingSafeMatch(providedSig, expectedSig)) return null;
+
+  try {
+    const payload: SessionPayload = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'));
+    if (!payload.exp || Date.now() > payload.exp) return null;
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
+function requireAdminAuth(req: Request, res: Response, next: NextFunction) {
+  const session = verifySessionToken(req.headers.authorization);
+  if (!session) {
+    return res.status(401).json({
+      error: '401 Unauthorized: Valid server-verified Admin Bearer session is required for this operation.'
+    });
+  }
+  if (session.role !== 'admin' && session.role !== 'super_admin') {
+    return res.status(403).json({
+      error: `403 Forbidden: Role '${session.role}' is not authorized to modify authoritative NGO records.`
+    });
+  }
+  next();
+}
+
+// Check server-side admin verification status (never leaks secrets)
+app.get('/api/auth/admin-status', (req: Request, res: Response) => {
+  const envConfigured = Boolean(process.env.ADMIN_API_PASSCODE && process.env.ADMIN_API_PASSCODE.trim().length > 0);
+  const claimed = Boolean(readClaimedAdminCred());
+  const session = verifySessionToken(req.headers.authorization);
+  return res.json({
+    envPasscodeConfigured: envConfigured,
+    claimedSetupComplete: envConfigured || claimed,
+    sessionActive: Boolean(session && (session.role === 'admin' || session.role === 'super_admin')),
+    sessionRole: session?.role || null
+  });
+});
+
+// One-time Admin Passcode Claim (only active when ADMIN_API_PASSCODE env is unset and no hash exists yet)
+app.post('/api/auth/admin-claim', (req: Request, res: Response) => {
+  const envPasscode = (process.env.ADMIN_API_PASSCODE || '').trim();
+  if (envPasscode) {
+    return res.status(409).json({ error: 'Admin passcode is already managed via server environment configuration.' });
+  }
+  if (readClaimedAdminCred()) {
+    return res.status(409).json({ error: 'Admin server passcode has already been claimed. Please sign in with your configured passcode.' });
+  }
+
+  const { email, passcode } = req.body || {};
+  const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+  const cleanPasscode = typeof passcode === 'string' ? passcode.trim() : '';
+
+  if (!AUTHORIZED_ADMIN_EMAILS.has(cleanEmail)) {
+    return res.status(403).json({ error: '403 Forbidden: Only an authorized Managing Trustee email can initialize admin server protection.' });
+  }
+  if (cleanPasscode.length < 8) {
+    return res.status(400).json({ error: 'Passcode must be at least 8 characters long.' });
+  }
+
+  const { salt, hash } = hashPasscode(cleanPasscode);
+  const saved = writeClaimedAdminCred({
+    salt,
+    hash,
+    claimedByEmail: cleanEmail,
+    claimedAt: new Date().toISOString()
+  });
+
+  if (!saved) {
+    return res.status(500).json({ error: 'Failed to store hashed admin verification record.' });
+  }
+
+  const token = signSessionToken(cleanEmail, 'admin');
+  return res.json({
+    success: true,
+    token,
+    role: 'admin',
+    expiresInMs: SESSION_TTL_MS
+  });
+});
+
+// Server-Side Session Issuance for Admin Operations
+app.post('/api/auth/admin-session', (req: Request, res: Response) => {
+  const { email, passcode } = req.body || {};
+  const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+  const cleanPasscode = typeof passcode === 'string' ? passcode.trim() : '';
+
+  if (!cleanEmail || !cleanPasscode) {
+    return res.status(400).json({ error: 'Admin email and server passcode are required.' });
+  }
+
+  if (!AUTHORIZED_ADMIN_EMAILS.has(cleanEmail)) {
+    return res.status(403).json({ error: '403 Forbidden: Account is not authorized for administrative write privileges.' });
+  }
+
+  const envPasscode = (process.env.ADMIN_API_PASSCODE || '').trim();
+  if (envPasscode) {
+    if (!timingSafeMatch(cleanPasscode, envPasscode)) {
+      return res.status(401).json({ error: 'Invalid administrative passcode.' });
+    }
+    const token = signSessionToken(cleanEmail, 'admin');
+    return res.json({ success: true, token, role: 'admin', expiresInMs: SESSION_TTL_MS });
+  }
+
+  const claimed = readClaimedAdminCred();
+  if (!claimed) {
+    return res.status(412).json({
+      error: 'Admin server passcode has not been initialized yet. Complete first-run admin setup.',
+      requiresInitialClaim: true
+    });
+  }
+
+  const candidate = hashPasscode(cleanPasscode, claimed.salt);
+  if (!timingSafeMatch(candidate.hash, claimed.hash)) {
+    return res.status(401).json({ error: 'Invalid administrative passcode.' });
+  }
+
+  const token = signSessionToken(cleanEmail, 'admin');
+  return res.json({ success: true, token, role: 'admin', expiresInMs: SESSION_TTL_MS });
+});
+
+// Revoke active Bearer session on sign-out
+app.post('/api/auth/logout', (req: Request, res: Response) => {
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    revokedTokens.add(authHeader.slice(7).trim());
+  }
+  return res.json({ success: true });
 });
 
 // Authoritative Persistent Store Path
@@ -63,26 +280,32 @@ app.get('/api/health', (_req: Request, res: Response) => {
   });
 });
 
-// Single Authoritative Organization Profile & Impact Dataset Endpoint
-app.get('/api/ngo/authoritative-profile', (_req: Request, res: Response) => {
+// Single Authoritative Organization Profile & Impact Dataset Endpoint (Public read returns only approved team)
+app.get('/api/ngo/authoritative-profile', (req: Request, res: Response) => {
   const store = readAuthoritativeStore();
   if (store) {
+    const session = verifySessionToken(req.headers.authorization);
+    const isVerifiedAdmin = Boolean(session && (session.role === 'admin' || session.role === 'super_admin'));
+    const teamList = Array.isArray(store.team)
+      ? (isVerifiedAdmin ? store.team : store.team.filter((m: any) => m.approvalStatus === 'approved'))
+      : [];
+
     return res.json({
       success: true,
       profile: store.profile,
       impact: store.impact,
       transparency: store.transparency,
-      team: store.team
+      team: teamList
     });
   }
 
   res.status(500).json({ error: 'Authoritative organization data store not available.' });
 });
 
-// Update Authoritative Organization Profile (Admin operation)
-app.put('/api/ngo/authoritative-profile', (req: Request, res: Response) => {
+// Update Authoritative Organization Profile (Admin-only operation)
+app.put('/api/ngo/authoritative-profile', requireAdminAuth, (req: Request, res: Response) => {
   const { profile } = req.body;
-  if (!profile) {
+  if (!profile || typeof profile !== 'object') {
     return res.status(400).json({ error: 'Profile payload is required.' });
   }
 
@@ -109,10 +332,10 @@ app.get('/api/ngo/impact-metrics', (_req: Request, res: Response) => {
   res.status(500).json({ error: 'Central impact data not found.' });
 });
 
-// Update Central Impact Metrics (Admin operation)
-app.put('/api/ngo/impact-metrics', (req: Request, res: Response) => {
+// Update Central Impact Metrics (Admin-only operation)
+app.put('/api/ngo/impact-metrics', requireAdminAuth, (req: Request, res: Response) => {
   const { impact } = req.body;
-  if (!impact) {
+  if (!impact || typeof impact !== 'object') {
     return res.status(400).json({ error: 'Impact payload is required.' });
   }
 
@@ -139,10 +362,10 @@ app.get('/api/ngo/financial-transparency', (_req: Request, res: Response) => {
   res.status(500).json({ error: 'Financial transparency data not found.' });
 });
 
-// Update Financial Transparency Records (Admin operation)
-app.put('/api/ngo/financial-transparency', (req: Request, res: Response) => {
+// Update Financial Transparency Records (Admin-only operation)
+app.put('/api/ngo/financial-transparency', requireAdminAuth, (req: Request, res: Response) => {
   const { transparency } = req.body;
-  if (!transparency) {
+  if (!transparency || typeof transparency !== 'object') {
     return res.status(400).json({ error: 'Transparency payload is required.' });
   }
 
@@ -160,13 +383,15 @@ app.put('/api/ngo/financial-transparency', (req: Request, res: Response) => {
   res.status(500).json({ error: 'Failed to persist financial transparency.' });
 });
 
-// Verified Team Roster Endpoint
+// Verified Team Roster Endpoint (Non-admins only receive approved members)
 app.get('/api/ngo/team', (req: Request, res: Response) => {
   const store = readAuthoritativeStore();
-  const isPublicOnly = req.query.public === 'true';
+  const session = verifySessionToken(req.headers.authorization);
+  const isVerifiedAdmin = Boolean(session && (session.role === 'admin' || session.role === 'super_admin'));
+  const isPublicOnly = req.query.public === 'true' || !isVerifiedAdmin;
 
   if (store && Array.isArray(store.team)) {
-    const result = isPublicOnly 
+    const result = isPublicOnly
       ? store.team.filter((m: any) => m.approvalStatus === 'approved')
       : store.team;
     return res.json({ success: true, team: result });
@@ -174,8 +399,8 @@ app.get('/api/ngo/team', (req: Request, res: Response) => {
   res.status(500).json({ error: 'Team roster not found.' });
 });
 
-// Update Verified Team Roster (Admin operation)
-app.put('/api/ngo/team', (req: Request, res: Response) => {
+// Update Verified Team Roster (Admin-only operation)
+app.put('/api/ngo/team', requireAdminAuth, (req: Request, res: Response) => {
   const { team } = req.body;
   if (!Array.isArray(team)) {
     return res.status(400).json({ error: 'Team array payload is required.' });

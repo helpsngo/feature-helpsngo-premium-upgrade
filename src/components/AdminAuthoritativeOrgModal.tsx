@@ -20,6 +20,7 @@ import {
   FileText
 } from 'lucide-react';
 import { authoritativeOrgService } from '../services/authoritativeOrgService';
+import { authService } from '../services/authService';
 import { 
   AuthoritativeOrganizationProfile, 
   CentralImpactData, 
@@ -51,9 +52,22 @@ export const AdminAuthoritativeOrgModal: React.FC<AdminAuthoritativeOrgModalProp
   const [isAddingTeamMember, setIsAddingTeamMember] = useState(false);
   const [editingTeamMember, setEditingTeamMember] = useState<Partial<VerifiedTeamMember> | null>(null);
 
+  // Server Admin Session Verification State (Bearer token lives in JS memory only)
+  const [serverAuthState, setServerAuthState] = useState<{
+    configured: boolean;
+    needsClaim: boolean;
+    sessionActive: boolean;
+  }>({ configured: true, needsClaim: false, sessionActive: Boolean(authService.getServerAuthToken()) });
+  const [adminPasscode, setAdminPasscode] = useState('');
+  const [isVerifyingServer, setIsVerifyingServer] = useState(false);
+
   // Status message
   const [statusMessage, setStatusMessage] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
 
   useEffect(() => {
     if (isOpen) {
@@ -62,6 +76,29 @@ export const AdminAuthoritativeOrgModal: React.FC<AdminAuthoritativeOrgModalProp
       setTransparency(authoritativeOrgService.getFinancialTransparency());
       setTeamMembers(authoritativeOrgService.getAllTeamMembers());
       setStatusMessage(null);
+      setAdminPasscode('');
+
+      const token = authService.getServerAuthToken();
+      fetch('/api/auth/admin-status', {
+        headers: token ? { Authorization: `Bearer ${token}` } : {}
+      })
+        .then(r => (r.ok ? r.json() : null))
+        .then(data => {
+          if (data) {
+            const isSetupComplete = Boolean(data.claimedSetupComplete ?? data.configured);
+            setServerAuthState({
+              configured: isSetupComplete,
+              needsClaim: !isSetupComplete,
+              sessionActive: Boolean(data.sessionActive)
+            });
+            if (!data.sessionActive && token) {
+              authService.setServerAuthToken(null);
+            }
+          }
+        })
+        .catch(() => {
+          // keep current state
+        });
     }
   }, [isOpen]);
 
@@ -69,7 +106,55 @@ export const AdminAuthoritativeOrgModal: React.FC<AdminAuthoritativeOrgModalProp
 
   const showStatus = (text: string, type: 'success' | 'error' = 'success') => {
     setStatusMessage({ text, type });
-    setTimeout(() => setStatusMessage(null), 4000);
+    setTimeout(() => setStatusMessage(null), 5000);
+  };
+
+  const handleServerUnlock = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!adminPasscode.trim()) return;
+    setIsVerifyingServer(true);
+    try {
+      const activeUser = authService.getActiveSession();
+      const endpoint = serverAuthState.needsClaim ? '/api/auth/admin-claim' : '/api/auth/admin-session';
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: activeUser.email,
+          passcode: adminPasscode.trim()
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.token) {
+        showStatus(data.error || 'Server verification failed. Check your admin passcode.', 'error');
+        return;
+      }
+      authService.setServerAuthToken(data.token);
+      setServerAuthState({ configured: true, needsClaim: false, sessionActive: true });
+      setAdminPasscode('');
+      await authoritativeOrgService.syncFromServer();
+      setProfile(authoritativeOrgService.getProfile());
+      setImpactData(authoritativeOrgService.getImpactData());
+      setTransparency(authoritativeOrgService.getFinancialTransparency());
+      setTeamMembers(authoritativeOrgService.getAllTeamMembers());
+      showStatus(
+        serverAuthState.needsClaim
+          ? 'Admin server passcode initialized and session unlocked for 30 minutes.'
+          : 'Admin server session verified and unlocked for official publishing.'
+      );
+    } catch {
+      showStatus('Unable to reach server for admin verification.', 'error');
+    } finally {
+      setIsVerifyingServer(false);
+    }
+  };
+
+  const handleWriteError = (err: unknown, fallback: string) => {
+    const msg = err instanceof Error ? err.message : fallback;
+    if (!authService.getServerAuthToken()) {
+      setServerAuthState(prev => ({ ...prev, sessionActive: false }));
+    }
+    showStatus(msg || fallback, 'error');
   };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
@@ -78,8 +163,8 @@ export const AdminAuthoritativeOrgModal: React.FC<AdminAuthoritativeOrgModalProp
     try {
       await authoritativeOrgService.updateProfile(profile);
       showStatus('Authoritative organisation profile successfully saved and published.');
-    } catch {
-      showStatus('Failed to update organisation profile.', 'error');
+    } catch (err) {
+      handleWriteError(err, 'Failed to update organisation profile.');
     } finally {
       setIsSaving(false);
     }
@@ -91,8 +176,8 @@ export const AdminAuthoritativeOrgModal: React.FC<AdminAuthoritativeOrgModalProp
     try {
       await authoritativeOrgService.updateImpactData(impactData);
       showStatus('Central impact metrics & achievements synchronized across all public screens.');
-    } catch {
-      showStatus('Failed to update central impact data.', 'error');
+    } catch (err) {
+      handleWriteError(err, 'Failed to update central impact data.');
     } finally {
       setIsSaving(false);
     }
@@ -104,8 +189,8 @@ export const AdminAuthoritativeOrgModal: React.FC<AdminAuthoritativeOrgModalProp
     try {
       await authoritativeOrgService.updateFinancialTransparency(transparency);
       showStatus('Financial transparency ratios & annual report records updated.');
-    } catch {
-      showStatus('Failed to update financial transparency.', 'error');
+    } catch (err) {
+      handleWriteError(err, 'Failed to update financial transparency.');
     } finally {
       setIsSaving(false);
     }
@@ -126,8 +211,8 @@ export const AdminAuthoritativeOrgModal: React.FC<AdminAuthoritativeOrgModalProp
       setIsAddingTeamMember(false);
       setEditingTeamMember(null);
       showStatus(`Team member ${saved.name} saved (${saved.approvalStatus}).`);
-    } catch {
-      showStatus('Failed to save team member.', 'error');
+    } catch (err) {
+      handleWriteError(err, 'Failed to save team member.');
     } finally {
       setIsSaving(false);
     }
@@ -135,16 +220,22 @@ export const AdminAuthoritativeOrgModal: React.FC<AdminAuthoritativeOrgModalProp
 
   const handleToggleMemberApproval = async (id: string, currentStatus: string) => {
     const nextStatus = currentStatus === 'approved' ? 'pending_verification' : 'approved';
-    await authoritativeOrgService.toggleTeamMemberApproval(id, nextStatus);
-    setTeamMembers(authoritativeOrgService.getAllTeamMembers());
-    showStatus(`Member visibility changed to: ${nextStatus === 'approved' ? 'Approved (Published)' : 'Pending (Unpublished)'}`);
+    try {
+      await authoritativeOrgService.toggleTeamMemberApproval(id, nextStatus);
+      setTeamMembers(authoritativeOrgService.getAllTeamMembers());
+      showStatus(`Member visibility changed to: ${nextStatus === 'approved' ? 'Approved (Published)' : 'Pending (Unpublished)'}`);
+    } catch (err) {
+      handleWriteError(err, 'Failed to update member approval status.');
+    }
   };
 
   const handleDeleteMember = async (id: string, name: string) => {
-    if (confirm(`Are you sure you want to remove ${name} from the verified team roster?`)) {
+    try {
       await authoritativeOrgService.deleteTeamMember(id);
       setTeamMembers(authoritativeOrgService.getAllTeamMembers());
       showStatus(`Removed ${name} from team roster.`);
+    } catch (err) {
+      handleWriteError(err, 'Failed to remove team member.');
     }
   };
 
@@ -190,6 +281,55 @@ export const AdminAuthoritativeOrgModal: React.FC<AdminAuthoritativeOrgModalProp
           }`}>
             <span>{statusMessage.text}</span>
             <button onClick={() => setStatusMessage(null)} className="text-white text-xs">✕</button>
+          </div>
+        )}
+
+        {/* Server Admin Verification Banner (required for backend PUT persistence) */}
+        {!serverAuthState.sessionActive ? (
+          <form
+            onSubmit={handleServerUnlock}
+            className="px-5 py-3 bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shrink-0"
+          >
+            <div className="flex items-start gap-2">
+              <Lock className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
+              <div className="text-xs">
+                <span className="font-bold text-amber-950 dark:text-amber-200 block">
+                  {serverAuthState.needsClaim
+                    ? 'First-Time Admin Server Passcode Setup'
+                    : 'Verify Admin Server Passcode to Save Changes'}
+                </span>
+                <span className="text-[11px] text-amber-800 dark:text-amber-300">
+                  {serverAuthState.needsClaim
+                    ? 'Set a private passcode (min. 8 characters) to authorize server-side publishing of official NGO records.'
+                    : 'Enter your server admin passcode to unlock protected publishing for this session.'}
+                </span>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <input
+                type="password"
+                value={adminPasscode}
+                onChange={(e) => setAdminPasscode(e.target.value)}
+                minLength={serverAuthState.needsClaim ? 8 : 4}
+                required
+                placeholder={serverAuthState.needsClaim ? 'Set passcode (8+ chars)' : 'Admin passcode'}
+                className="px-3 py-1.5 rounded-xl border border-amber-300 dark:border-amber-700 bg-white dark:bg-zinc-900 text-xs text-zinc-900 dark:text-white w-44"
+              />
+              <button
+                type="submit"
+                disabled={isVerifyingServer}
+                className="px-3.5 py-1.5 rounded-xl bg-amber-700 hover:bg-amber-800 text-white font-bold text-xs cursor-pointer disabled:opacity-50"
+              >
+                {isVerifyingServer ? 'Verifying...' : serverAuthState.needsClaim ? 'Set & Unlock' : 'Unlock'}
+              </button>
+            </div>
+          </form>
+        ) : (
+          <div className="px-5 py-2 bg-emerald-50 dark:bg-emerald-950/30 border-b border-emerald-200 dark:border-emerald-800/60 flex items-center justify-between text-[11px] text-emerald-800 dark:text-emerald-300 shrink-0">
+            <span className="flex items-center gap-1.5 font-semibold">
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+              Server Admin Publishing Session Active (Verified)
+            </span>
           </div>
         )}
 

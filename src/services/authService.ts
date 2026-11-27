@@ -45,9 +45,19 @@ class AuthService {
   // Active session during runtime initialized from stored session or defaulting to GUEST_USER
   private activeSessionUser: UserProfile = GUEST_USER;
   private pendingOtps: Map<string, PendingOtp> = new Map();
+  // Short-lived server Bearer token kept strictly in JS memory (never persisted to localStorage)
+  private serverAuthToken: string | null = null;
 
   constructor() {
     this.initSessionFromStorage();
+  }
+
+  public getServerAuthToken(): string | null {
+    return this.serverAuthToken;
+  }
+
+  public setServerAuthToken(token: string | null): void {
+    this.serverAuthToken = token;
   }
 
   private initSessionFromStorage(): void {
@@ -171,6 +181,12 @@ class AuthService {
 
   // Save active session persistently with current activity timestamp
   public saveActiveSession(user: UserProfile): void {
+    const emailChanged =
+      this.activeSessionUser?.email?.toLowerCase() !== user?.email?.toLowerCase();
+    const isAdminRole = user?.role === 'admin' || user?.role === 'super_admin';
+    if (emailChanged || !isAdminRole) {
+      this.revokeServerToken();
+    }
     this.activeSessionUser = user;
     if (user && user.role !== 'guest') {
       try {
@@ -184,6 +200,19 @@ class AuthService {
       }
     } else {
       this.clearSessionStorage();
+    }
+  }
+
+  private revokeServerToken(): void {
+    const token = this.serverAuthToken;
+    this.serverAuthToken = null;
+    if (token && typeof fetch === 'function') {
+      fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` }
+      }).catch(() => {
+        // ignore network errors during cleanup
+      });
     }
   }
 
@@ -709,6 +738,7 @@ class AuthService {
   // Sign Out (Returns cleanly to Guest Mode and removes persisted session)
   public signOut(currentUser?: UserProfile): void {
     const userToSignOut = currentUser || this.activeSessionUser;
+    this.revokeServerToken();
     if (userToSignOut && userToSignOut.role !== 'guest') {
       appendAuditLog(
         'LOGOUT',
